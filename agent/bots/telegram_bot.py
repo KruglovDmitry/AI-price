@@ -26,12 +26,19 @@ socket.getaddrinfo = _ipv4_getaddrinfo
 from dotenv import load_dotenv
 from langchain_core.messages import AIMessage, HumanMessage
 from telegram import Update
-from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
+from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
+
+from .cable_selection import (
+    CALLBACK_PATTERN,
+    cable_start_keyboard,
+    handle_cable_button,
+    start_cable_selection,
+)
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 load_dotenv(ROOT_DIR / ".env")
 
-from agent.core import agent_executor  # noqa: E402
+from agent.core import agent_executor, cable_selector_tool  # noqa: E402
 from agent.services import token_service  # noqa: E402
 from agent.services.proposal import pop_last_proposal_path  # noqa: E402
 from agent.utils import speech_to_text_yandex  # noqa: E402
@@ -128,7 +135,7 @@ async def run_agent(user_id: int, text: str) -> dict:
     return result
 
 
-async def reply_with_agent(update: Update, text: str) -> None:
+async def reply_with_agent(update: Update, context: ContextTypes.DEFAULT_TYPE, text: str) -> None:
     user = update.message.from_user
     user_id = user.id if user else 0
     try:
@@ -136,6 +143,10 @@ async def reply_with_agent(update: Update, text: str) -> None:
     except Exception:
         logger.exception("Ошибка агента")
         await update.message.reply_text("Произошла внутренняя ошибка. Попробуйте ещё раз.")
+        return
+
+    if any(action.tool == cable_selector_tool.name for action, _ in result["intermediate_steps"]):
+        await start_cable_selection(update, context)
         return
 
     output = (result.get("output") or "").strip() or "Готово."
@@ -165,7 +176,7 @@ async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> N
 
 
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await update.message.reply_text(START_TEXT)
+    await update.message.reply_text(START_TEXT, reply_markup=cable_start_keyboard())
 
 
 async def handle_text_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -175,7 +186,7 @@ async def handle_text_message(update: Update, context: ContextTypes.DEFAULT_TYPE
             "Пришлите текст или голосовое сообщение с запросом на КП."
         )
         return
-    await reply_with_agent(update, text)
+    await reply_with_agent(update, context, text)
 
 
 async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -213,7 +224,7 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             return
 
         await update.message.reply_text(f"🎤 Распознано: {text}")
-        await reply_with_agent(update, text)
+        await reply_with_agent(update, context, text)
     except Exception:
         logger.exception("Ошибка обработки голоса")
         await update.message.reply_text(
@@ -249,6 +260,8 @@ def main() -> None:
         .build()
     )
     app.add_handler(CommandHandler("start", start_command))
+    app.add_handler(CommandHandler("cable", start_cable_selection))
+    app.add_handler(CallbackQueryHandler(handle_cable_button, pattern=CALLBACK_PATTERN))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text_message))
     app.add_handler(MessageHandler(filters.VOICE, handle_voice))
     app.add_error_handler(error_handler)

@@ -91,7 +91,22 @@ proposal_tool = StructuredTool.from_function(
     args_schema=ProposalInput,
 )
 
-tools = [search_tool, options_tool, proposal_tool]
+
+def open_cable_selector() -> str:
+    return "Открываю пошаговый подбор кабельной сборки."
+
+
+cable_selector_tool = StructuredTool.from_function(
+    func=open_cable_selector,
+    description=(
+        "Открывает в Telegram опрос с кнопками для подбора ВЧ/СВЧ кабеля или кабельной сборки. "
+        "Вызывай сразу, когда пользователь просит помочь подобрать кабель, даже если параметры не указаны. "
+        "Бот сам спросит тип, частоту, два разъёма и длину."
+    ),
+    return_direct=True,
+)
+
+tools = [search_tool, options_tool, proposal_tool, cable_selector_tool]
 
 prompt = ChatPromptTemplate.from_messages(
     [
